@@ -1,5 +1,5 @@
 // Offline support: cache the app shell; update in the background.
-var CACHE = "audible-library-v2";
+var CACHE = "audible-library-v3";
 var SHELL = ["./", "./index.html", "./styles.css", "./app.js", "./library-data.js", "./manifest.webmanifest", "./apple-touch-icon.png", "./favicon.png", "./icons/icon-192.png", "./icons/icon-512.png"];
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));

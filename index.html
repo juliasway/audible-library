@@ -22,6 +22,12 @@
     <button type="button" class="icon-btn" id="settings-btn" aria-label="Settings and backup" title="Settings and backup">⚙︎</button>
   </div>
   <div class="counts" id="counts" aria-live="polite"></div>
+  <div class="top-search" role="search">
+    <div class="search-row">
+      <input type="search" id="global-search" placeholder="Search all books by title, author, narrator, or description" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Search all books">
+      <button type="button" class="clear-search" id="global-clear" aria-label="Clear search" hidden>✕</button>
+    </div>
+  </div>
   <div class="tabs" role="tablist" aria-label="Library tabs">
     <button type="button" role="tab" id="tab-mine" data-tab="mine" aria-selected="true">My Library <span class="tab-count" id="tab-mine-count"></span></button>
     <button type="button" role="tab" id="tab-upnext" data-tab="upnext" aria-selected="false">Up Next <span class="tab-count" id="tab-upnext-count"></span></button>
@@ -31,10 +37,6 @@
 
 <main>
   <section class="controls" aria-label="Search, sort, and filters">
-    <div class="search-row">
-      <input type="search" id="search" placeholder="Search title, author, narrator, description" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Search">
-      <button type="button" class="clear-search" id="clear-search" aria-label="Clear search" hidden>✕</button>
-    </div>
     <div class="control-grid">
       <label class="ctl"><span>Sort</span>
         <select id="sort">
@@ -99,6 +101,12 @@
     </section>
   </section>
 
+  <section id="search-results" hidden aria-label="Search results">
+    <p class="results-note" id="search-summary" aria-live="polite"></p>
+    <ol class="list" id="search-list" aria-label="Search results"></ol>
+    <p class="empty" id="search-empty" hidden></p>
+  </section>
+
   <ol class="list" id="list" aria-label="Titles"></ol>
   <p class="empty" id="empty" hidden></p>
 </main>
@@ -137,6 +145,16 @@
       <p class="msg" id="io-msg" role="status"></p>
       <h3>Library data</h3>
       <p class="note" id="data-note"></p>
+    </div>
+  </div>
+</div>
+
+<div class="overlay confirm-overlay" id="confirm-overlay" hidden>
+  <div class="confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="confirm-text" id="confirm-box">
+    <p class="confirm-text" id="confirm-text"></p>
+    <div class="confirm-btns">
+      <button type="button" class="btn confirm-cancel" id="confirm-cancel">Cancel</button>
+      <button type="button" class="btn primary confirm-ok" id="confirm-ok">Confirm</button>
     </div>
   </div>
 </div>

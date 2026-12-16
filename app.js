@@ -111,6 +111,7 @@
     b._search = norm([b.title, (b.authors || []).join(" "), (b.narrators || []).join(" "), b.series || "", b.description || "", b.genre || "", (b.genres || []).join(" ")].join(" \n "));
     b._st = statusKey(b);
   });
+  LIB.forEach(function (b) { b._ta = norm(b.title + " " + (b.authors || []).join(" ") + " " + (b.narrators || []).join(" ") + " " + (b.description || "")); });
   var BY_ASIN = {};
   LIB.forEach(function (b) { BY_ASIN[b.asin] = b; });
 
@@ -264,9 +265,7 @@
   }
   function renderControls() {
     var v = views[tab];
-    $("search").value = v.q;
-    $("clear-search").hidden = !v.q;
-    $("sort").value = v.sort;
+      $("sort").value = v.sort;
     $("f-status").value = v.status;
     $("f-length").value = v.length;
     $("f-genre").value = v.genre;
@@ -299,6 +298,7 @@
         '<button type="button" class="q-btn move" data-move="down" data-asin="' + esc(a) + '" aria-label="Move down: ' + esc(b.title) + '"' + (i === seq.length - 1 ? " disabled" : "") + '>Down</button>' +
         '<button type="button" class="q-btn read" data-q="read" data-asin="' + esc(a) + '">Mark as Read</button>' +
         '<button type="button" class="q-btn" data-q="ni" data-asin="' + esc(a) + '">Not Interested Now</button>' +
+        '<button type="button" class="q-btn" data-q="marks" data-asin="' + esc(a) + '">Move to Mark\'s Books</button>' +
         '<button type="button" class="q-btn" data-q="hide" data-asin="' + esc(a) + '">Hide</button>' +
         "</div></div></li>";
     }).join("");
@@ -352,7 +352,7 @@
       else empty.textContent = "No titles to show.";
     } else empty.hidden = true;
   }
-  function renderAll() { renderAllQueueAware(); }
+  function renderAll() { renderAllWithSearch(); }
 
   // ---------- details pop-up ----------
   var openAsin = null;
@@ -389,9 +389,19 @@
       '<button type="button" data-rate="not" aria-pressed="' + (r === "not") + '">Would Not Recommend</button>' +
       '<button type="button" data-rate="" aria-pressed="' + (!r) + '">No rating</button>' +
       "</div></div>" +
+      (function () {
+        var chips = [];
+        if (c.h) chips.push('<span class="tag">Hidden</span>');
+        if (c.m) chips.push('<span class="tag marks">In Mark\'s Books</span>');
+        if (c.ni) chips.push('<span class="tag ni">Not interested now</span>');
+        return chips.length ? '<div class="t-line d-flags">' + chips.join("") + "</div>" : "";
+      })() +
       '<div class="group"><h3>Organize</h3><div class="seg">' +
+      (b._st !== "read" ? '<button type="button" id="d-read">Mark as Read</button>' : "") +
+      (!c.ni ? '<button type="button" id="d-ni">Not Interested Now</button>' : "") +
+      (!c.m ? '<button type="button" id="d-marks">Move to Mark\'s Books</button>' : "") +
       '<button type="button" id="d-hide" aria-pressed="' + (!!c.h) + '">' + (c.h ? "Unhide this title" : "Hide this title") + "</button>" +
-      '<button type="button" id="d-marks">' + (c.m ? "Move back to My Library" : "Move to Mark's Books") + "</button>" +
+      (c.m ? '<button type="button" id="d-marks">Move back to My Library</button>' : "") +
       (c.rd && b.status !== "finished" ? '<button type="button" id="d-unread">Undo Mark as Read</button>' : "") +
       (c.ni ? '<button type="button" id="d-restore">Restore to Up Next</button>' : "") +
       "</div></div>" +
@@ -502,6 +512,97 @@
     }
   }
 
+  // ---------- confirmation dialog (in-app, not browser confirm) ----------
+  var confirmCallback = null;
+  var confirmReturnFocus = null;
+  function askConfirm(message, okLabel, onOk) {
+    confirmCallback = onOk;
+    confirmReturnFocus = document.activeElement;
+    $("confirm-text").textContent = message;
+    $("confirm-ok").textContent = okLabel;
+    $("confirm-overlay").hidden = false;
+    $("confirm-cancel").focus();
+  }
+  function closeConfirm() {
+    $("confirm-overlay").hidden = true;
+    confirmCallback = null;
+    if (confirmReturnFocus && confirmReturnFocus.focus && document.contains(confirmReturnFocus)) confirmReturnFocus.focus();
+    confirmReturnFocus = null;
+  }
+  function shortTitle(b) { return b ? b.title : ""; }
+
+  // Perform one of the four actions after confirmation.
+  // fromDetail: action came from the details pop-up.
+  function performAction(act, asin, fromDetail) {
+    if (act === "read") { setChoice(asin, "rd", true); toast("Marked as Read."); }
+    else if (act === "ni") { setChoice(asin, "ni", true); toast("Moved to Not interested now."); }
+    else if (act === "hide") { setChoice(asin, "h", true); toast("Hidden. Turn on “Show hidden titles” to see it again."); }
+    else if (act === "marks") { setChoice(asin, "m", true); toast("Moved to Mark's Books."); }
+    if (fromDetail && act === "marks") closeDetail();
+    else if (fromDetail) refreshDetail();
+    renderAll();
+  }
+  function requestAction(act, asin, fromDetail) {
+    var b = BY_ASIN[asin];
+    if (!b) return;
+    var t = shortTitle(b);
+    var msg, ok;
+    if (act === "read") { msg = "Mark '" + t + "' as Read?"; ok = "Mark as Read"; }
+    else if (act === "ni") { msg = "Move '" + t + "' to Not Interested Now?"; ok = "Not Interested Now"; }
+    else if (act === "hide") { msg = "Hide '" + t + "'?"; ok = "Hide"; }
+    else if (act === "marks") { msg = "Move '" + t + "' to Mark's Books?"; ok = "Move to Mark's Books"; }
+    else return;
+    askConfirm(msg, ok, function () { performAction(act, asin, fromDetail); });
+  }
+
+  // ---------- global search (all titles, any tab) ----------
+  var globalQ = "";
+  function globalMatch(b, q) {
+    var words = norm(q).split(/\s+/).filter(Boolean);
+    var hay = b._ta;
+    for (var i = 0; i < words.length; i++) if (hay.indexOf(words[i]) < 0) return false;
+    return words.length > 0;
+  }
+  function flagTags(b) {
+    var c = choice(b.asin);
+    var out = "";
+    if (c.h) out += '<span class="tag">Hidden</span>';
+    if (c.m) out += '<span class="tag marks">Mark\'s Books</span>';
+    if (c.ni) out += '<span class="tag ni">Not interested now</span>';
+    return out;
+  }
+  function renderSearch() {
+    var active = globalQ.trim().length > 0;
+    $("search-results").hidden = !active;
+    $("global-clear").hidden = !globalQ;
+    var q = tab === "upnext";
+    if (active) {
+      document.querySelector(".controls").hidden = true;
+      $("list").hidden = true;
+      $("empty").hidden = true;
+      $("upnext").hidden = true;
+      var rows = LIB.filter(function (b) { return globalMatch(b, globalQ); }).sort(function (a, b) { return a.order - b.order; });
+      $("search-list").innerHTML = rows.map(function (b) {
+        var c = choice(b.asin);
+        return '<li><button type="button" class="item' + (c.h ? " is-hidden" : "") + '" data-asin="' + esc(b.asin) + '">' +
+          coverImg(b) +
+          '<span class="meta"><span class="t-title">' + esc(b.title) + "</span>" +
+          '<span class="t-author">' + esc((b.authors || []).join(", ")) + "</span>" +
+          '<span class="t-line"><span>' + esc(fmtLen(b)) + '</span><span class="st-' + b._st + '">' + esc(statusLabel(b)) + "</span>" +
+          ratingTag(b) + flagTags(b) + "</span></span></button></li>";
+      }).join("");
+      $("search-summary").textContent = rows.length === 0 ? "" : rows.length + (rows.length === 1 ? " match" : " matches") + " in all " + LIB.length + " titles, newest added first. Tap a book to see its details and actions.";
+      $("search-empty").hidden = rows.length > 0;
+      $("search-empty").textContent = "No books match “" + globalQ.trim() + "”.";
+    } else {
+      $("search-list").innerHTML = "";
+      document.querySelector(".controls").hidden = q;
+      $("list").hidden = q;
+      $("upnext").hidden = !q;
+    }
+  }
+  function renderAllWithSearch() { renderAllQueueAware(); renderSearch(); }
+
   // ---------- events ----------
   function bind() {
     $("queue-list").addEventListener("click", function (e) {
@@ -511,9 +612,7 @@
       if (t.classList.contains("q-open")) { openDetail(a); return; }
       if (t.hasAttribute("data-move")) { moveInQueue(a, t.getAttribute("data-move")); return; }
       var act = t.getAttribute("data-q");
-      if (act === "read") { setChoice(a, "rd", true); renderAll(); toast("Marked as Read."); }
-      else if (act === "ni") { setChoice(a, "ni", true); renderAll(); toast("Moved to Not interested now."); }
-      else if (act === "hide") { setChoice(a, "h", true); renderAll(); toast("Hidden. Unhide it from its details in My Library (Show hidden titles)."); }
+      if (act === "read" || act === "ni" || act === "hide" || act === "marks") requestAction(act, a, false);
     });
     $("ni-list").addEventListener("click", function (e) {
       var t = e.target.closest ? e.target.closest("button") : null;
@@ -527,6 +626,23 @@
       saveChoices();
       renderAll();
       toast("Queue reset to newest-added order.");
+    });
+    $("search-list").addEventListener("click", function (e) {
+      var btn = e.target.closest ? e.target.closest(".item") : null;
+      if (btn) openDetail(btn.getAttribute("data-asin"));
+    });
+    $("global-search").addEventListener("input", function (e) {
+      globalQ = e.target.value;
+      renderAll();
+    });
+    $("global-search").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); $("global-search").blur(); } });
+    $("global-clear").addEventListener("click", function () { globalQ = ""; $("global-search").value = ""; renderAll(); $("global-search").focus(); });
+    $("confirm-cancel").addEventListener("click", function () { closeConfirm(); });
+    $("confirm-overlay").addEventListener("click", function (e) { if (e.target === $("confirm-overlay")) closeConfirm(); });
+    $("confirm-ok").addEventListener("click", function () {
+      var cb = confirmCallback;
+      closeConfirm();
+      if (cb) cb();
     });
     $("list").addEventListener("click", function (e) {
       var btn = e.target.closest ? e.target.closest(".item") : null;
@@ -549,13 +665,6 @@
         window.scrollTo(0, 0);
       });
     });
-    $("search").addEventListener("input", function (e) {
-      views[tab].q = e.target.value;
-      $("clear-search").hidden = !e.target.value;
-      renderList();
-    });
-    $("search").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); $("search").blur(); } });
-    $("clear-search").addEventListener("click", function () { views[tab].q = ""; renderControls(); renderList(); $("search").focus(); });
     [["sort", "sort"], ["f-status", "status"], ["f-length", "length"], ["f-genre", "genre"], ["f-rating", "rating"]].forEach(function (pair) {
       $(pair[0]).addEventListener("change", function (e) { views[tab][pair[1]] = e.target.value; renderList(); });
     });
@@ -575,8 +684,13 @@
       if (t.hasAttribute("data-rate")) {
         setChoice(openAsin, "r", t.getAttribute("data-rate") || null);
         refreshDetail(); renderList();
+      } else if (t.id === "d-read") {
+        requestAction("read", openAsin, true);
+      } else if (t.id === "d-ni") {
+        requestAction("ni", openAsin, true);
       } else if (t.id === "d-hide") {
         var h = !choice(openAsin).h;
+        if (h) { requestAction("hide", openAsin, true); return; }
         setChoice(openAsin, "h", h);
         refreshDetail(); renderCounts(); renderList();
         toast(h ? "Hidden. Turn on “Show hidden titles” to see it again." : "Unhidden.");
@@ -590,6 +704,7 @@
         toast("Restored to Up Next.");
       } else if (t.id === "d-marks") {
         var m = !choice(openAsin).m;
+        if (m) { requestAction("marks", openAsin, true); return; }
         setChoice(openAsin, "m", m);
         renderAll();
         closeDetail();
@@ -643,7 +758,8 @@
     });
     document.addEventListener("keydown", function (e) {
       if (e.key !== "Escape") return;
-      if (!$("overlay").hidden) closeDetail();
+      if (!$("confirm-overlay").hidden) closeConfirm();
+      else if (!$("overlay").hidden) closeDetail();
       else if (!$("settings-overlay").hidden) closeSettings();
     });
     window.addEventListener("storage", function (e) {
