@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#7a3e22">
+<meta name="description" content="Julia's Audible library: search, sort, rate, hide, and keep Mark's books on their own tab.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="My Audiobooks">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png" sizes="180x180">
+<link rel="icon" href="./favicon.png" type="image/png">
+<link rel="manifest" href="./manifest.webmanifest">
+<title>My Audiobooks</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-row">
+    <h1>My Audiobooks</h1>
+    <button type="button" class="icon-btn" id="settings-btn" aria-label="Settings and backup" title="Settings and backup">⚙︎</button>
+  </div>
+  <div class="counts" id="counts" aria-live="polite"></div>
+  <div class="tabs" role="tablist" aria-label="Library tabs">
+    <button type="button" role="tab" id="tab-mine" data-tab="mine" aria-selected="true">My Library <span class="tab-count" id="tab-mine-count"></span></button>
+    <button type="button" role="tab" id="tab-marks" data-tab="marks" aria-selected="false">Mark's Books <span class="tab-count" id="tab-marks-count"></span></button>
+  </div>
+</header>
+
+<main>
+  <section class="controls" aria-label="Search, sort, and filters">
+    <div class="search-row">
+      <input type="search" id="search" placeholder="Search title, author, narrator, description" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-label="Search">
+      <button type="button" class="clear-search" id="clear-search" aria-label="Clear search" hidden>✕</button>
+    </div>
+    <div class="control-grid">
+      <label class="ctl"><span>Sort</span>
+        <select id="sort">
+          <option value="added">Date added (newest first)</option>
+          <option value="added_old">Date added (oldest first)</option>
+          <option value="title">Title (A–Z)</option>
+          <option value="author">Author (A–Z)</option>
+          <option value="length_asc">Length (shortest first)</option>
+          <option value="length_desc">Length (longest first)</option>
+          <option value="status">Status (in progress first)</option>
+        </select>
+      </label>
+      <label class="ctl"><span>Status</span>
+        <select id="f-status">
+          <option value="all">Any status</option>
+          <option value="read">Read</option>
+          <option value="in_progress">In progress</option>
+          <option value="unread">Unread</option>
+        </select>
+      </label>
+      <label class="ctl"><span>Length</span>
+        <select id="f-length">
+          <option value="all">Any length</option>
+          <option value="lt3">Under 3 hours</option>
+          <option value="3to6">3 to 6 hours</option>
+          <option value="6to10">6 to 10 hours</option>
+          <option value="10to15">10 to 15 hours</option>
+          <option value="gte15">15 hours or more</option>
+          <option value="unknown">Length unknown</option>
+        </select>
+      </label>
+      <label class="ctl"><span>Genre</span>
+        <select id="f-genre"><option value="all">Any genre</option></select>
+      </label>
+      <label class="ctl"><span>My rating</span>
+        <select id="f-rating">
+          <option value="all">Any rating</option>
+          <option value="recommend">Would Recommend</option>
+          <option value="not">Would Not Recommend</option>
+          <option value="none">Not rated</option>
+        </select>
+      </label>
+      <label class="ctl check"><input type="checkbox" id="show-hidden"><span>Show hidden titles</span></label>
+    </div>
+    <div class="results-row">
+      <span id="results" aria-live="polite"></span>
+      <button type="button" class="link-btn" id="reset-filters" hidden>Clear search &amp; filters</button>
+    </div>
+  </section>
+
+  <ol class="list" id="list" aria-label="Titles"></ol>
+  <p class="empty" id="empty" hidden></p>
+</main>
+
+<div class="overlay" id="overlay" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="d-title" id="sheet">
+    <div class="sheet-bar">
+      <button type="button" class="icon-btn" id="d-close" aria-label="Close">✕</button>
+    </div>
+    <div class="sheet-body" id="sheet-body"></div>
+  </div>
+</div>
+
+<div class="overlay" id="settings-overlay" hidden>
+  <div class="sheet settings" role="dialog" aria-modal="true" aria-labelledby="s-title">
+    <div class="sheet-bar">
+      <h2 id="s-title">Settings &amp; backup</h2>
+      <button type="button" class="icon-btn" id="s-close" aria-label="Close settings">✕</button>
+    </div>
+    <div class="sheet-body">
+      <p class="note" id="storage-note"></p>
+      <p class="note">Your ratings, hidden titles, and Mark's Books are saved on this device only. To move them to another device (for example from your iPhone to your Mac), export them here and import the text on the other device.</p>
+      <h3>Export my choices</h3>
+      <div class="btn-row">
+        <button type="button" class="btn primary" id="export-copy">Copy backup text</button>
+        <button type="button" class="btn" id="export-file">Download backup file</button>
+      </div>
+      <textarea id="export-text" readonly rows="4" aria-label="Backup text" placeholder="Your backup text will appear here"></textarea>
+      <h3>Import my choices</h3>
+      <p class="note">Paste backup text below, or choose a backup file. Importing replaces the choices on this device.</p>
+      <textarea id="import-text" rows="4" aria-label="Paste backup text" placeholder="Paste backup text here"></textarea>
+      <div class="btn-row">
+        <label class="btn file-btn">Choose backup file<input type="file" id="import-file" accept=".json,application/json,text/plain" hidden></label>
+        <button type="button" class="btn primary" id="import-btn">Import</button>
+      </div>
+      <p class="msg" id="io-msg" role="status"></p>
+      <h3>Library data</h3>
+      <p class="note" id="data-note"></p>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="./library-data.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
