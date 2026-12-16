@@ -7,7 +7,8 @@
 
   // ---------- choices (keyed by ASIN so library updates never wipe them) ----------
   var storageOK = true;
-  var choices = {}; // asin -> { r: "recommend"|"not", h: true, m: true }
+  var choices = {}; // asin -> { r: "recommend"|"not", h: true, m: true, rd: true (marked Read in app), ni: true (not interested now) }
+  var queueOrder = []; // Up Next: ASINs in her chosen order (may include titles not currently queued)
 
   function getLS() {
     try { return window.localStorage; } catch (e) { return null; }
@@ -18,7 +19,17 @@
     if (c.r === "recommend" || c.r === "not") o.r = c.r;
     if (c.h === true) o.h = true;
     if (c.m === true) o.m = true;
-    return (o.r || o.h || o.m) ? o : null;
+    if (c.rd === true) o.rd = true;
+    if (c.ni === true) o.ni = true;
+    return (o.r || o.h || o.m || o.rd || o.ni) ? o : null;
+  }
+  function cleanOrder(arr) {
+    var out = [], seen = {};
+    if (!Array.isArray(arr)) return out;
+    arr.forEach(function (a) {
+      if (typeof a === "string" && /^[A-Za-z0-9]{6,20}$/.test(a) && !seen[a]) { seen[a] = true; out.push(a); }
+    });
+    return out;
   }
   function cleanChoices(obj) {
     var out = {};
@@ -37,6 +48,7 @@
       if (raw) {
         var data = JSON.parse(raw);
         choices = cleanChoices(data && data.choices ? data.choices : data);
+        queueOrder = cleanOrder(data && data.queueOrder);
       }
     } catch (e) { storageOK = false; }
   }
@@ -44,7 +56,7 @@
     var ls = getLS();
     if (!ls) { storageOK = false; return false; }
     try {
-      ls.setItem(KEY, JSON.stringify({ app: "audible-library", version: 1, savedAt: new Date().toISOString(), choices: choices }));
+      ls.setItem(KEY, JSON.stringify({ app: "audible-library", version: 1, savedAt: new Date().toISOString(), choices: choices, queueOrder: queueOrder }));
       storageOK = true;
       return true;
     } catch (e) { storageOK = false; return false; }
@@ -57,6 +69,7 @@
     var cc = cleanChoice(c);
     if (cc) choices[asin] = cc; else delete choices[asin];
     var ok = saveChoices();
+    refreshStatuses();
     if (!ok) toast("Couldn't save on this device. Use Export in Settings to keep a copy.");
   }
 
@@ -70,10 +83,15 @@
   function norm(s) {
     return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[’‘]/g, "'");
   }
-  function statusKey(b) { return b.status === "finished" ? "read" : (b.status === "in_progress" ? "in_progress" : "unread"); }
+  function statusKey(b) {
+    if (b.status === "finished") return "read";
+    if (choice(b.asin).rd) return "read";
+    return b.status === "in_progress" ? "in_progress" : "unread";
+  }
+  function refreshStatuses() { LIB.forEach(function (b) { b._st = statusKey(b); }); }
   function statusLabel(b) {
     var k = statusKey(b);
-    if (k === "read") return "Read";
+    if (k === "read") return (b.status !== "finished" && choice(b.asin).rd) ? "Read (marked by you)" : "Read";
     if (k === "in_progress") return "In progress" + (b.timeLeft ? " · " + b.timeLeft : "");
     return "Unread";
   }
@@ -101,10 +119,11 @@
     mine: { q: "", sort: "added", status: "all", length: "all", genre: "all", rating: "all", showHidden: false },
     marks: { q: "", sort: "added", status: "all", length: "all", genre: "all", rating: "all", showHidden: false }
   };
+  views.upnext = views.mine;
   var tab = "mine";
   try {
     var savedTab = sessionStorage.getItem("audible-library-tab");
-    if (savedTab === "marks") tab = "marks";
+    if (savedTab === "marks" || savedTab === "upnext") tab = savedTab;
   } catch (e) { /* ignore */ }
 
   function inTab(b, t) {
@@ -178,6 +197,46 @@
     return { base: base, hiddenInTab: hiddenInTab, rows: out };
   }
 
+  // ---------- Up Next queue ----------
+  function queueEligible(b) {
+    var c = choice(b.asin);
+    return b._st === "unread" && !c.h && !c.m && !c.ni;
+  }
+  // Queue = her saved order (eligible titles only), with any title not yet placed
+  // (newly added, restored, unhidden, moved back from Mark's) inserted by date added.
+  function buildQueue() {
+    var elig = {};
+    LIB.forEach(function (b) { if (queueEligible(b)) elig[b.asin] = b; });
+    var placed = {};
+    var seq = [];
+    queueOrder.forEach(function (a) { if (elig[a] && !placed[a]) { placed[a] = true; seq.push(a); } });
+    var newcomers = LIB.filter(function (b) { return elig[b.asin] && !placed[b.asin]; }).sort(function (a, b) { return a.order - b.order; });
+    newcomers.forEach(function (nb) {
+      var idx = -1;
+      for (var i = 0; i < seq.length; i++) {
+        if (BY_ASIN[seq[i]].order > nb.order) { idx = i; break; }
+      }
+      if (idx < 0) seq.push(nb.asin); else seq.splice(idx, 0, nb.asin);
+    });
+    return seq;
+  }
+  function notInterestedList() {
+    return LIB.filter(function (b) { return choice(b.asin).ni; }).sort(function (a, b) { return a.order - b.order; });
+  }
+  function moveInQueue(asin, how) {
+    var seq = buildQueue();
+    var i = seq.indexOf(asin);
+    if (i < 0) return;
+    seq.splice(i, 1);
+    var j = how === "top" ? 0 : (how === "up" ? Math.max(0, i - 1) : Math.min(seq.length, i + 1));
+    seq.splice(j, 0, asin);
+    // keep stored positions of titles that are temporarily out of the queue
+    var rest = queueOrder.filter(function (a) { return seq.indexOf(a) < 0; });
+    queueOrder = seq.concat(rest);
+    saveChoices();
+    renderAll();
+  }
+
   // ---------- rendering ----------
   function coverImg(b, cls) {
     if (!b.cover) return '<span class="cover fallback ' + (cls || "") + '">No cover</span>';
@@ -201,6 +260,7 @@
     $("counts").textContent = LIB.length + " titles · " + read + " read · " + prog + " in progress · " + unread + " unread · " + hidden + " hidden";
     $("tab-mine-count").textContent = "(" + mine + ")";
     $("tab-marks-count").textContent = "(" + marks + ")";
+    $("tab-upnext-count").textContent = "(" + buildQueue().length + ")";
   }
   function renderControls() {
     var v = views[tab];
@@ -214,7 +274,51 @@
     $("show-hidden").checked = v.showHidden;
     $("tab-mine").setAttribute("aria-selected", tab === "mine" ? "true" : "false");
     $("tab-marks").setAttribute("aria-selected", tab === "marks" ? "true" : "false");
+    $("tab-upnext").setAttribute("aria-selected", tab === "upnext" ? "true" : "false");
+    var q = tab === "upnext";
+    document.querySelector(".controls").hidden = q;
+    $("list").hidden = q;
+    if (q) $("empty").hidden = true;
+    $("upnext").hidden = !q;
   }
+  function renderQueue() {
+    var seq = buildQueue();
+    var html = seq.map(function (a, i) {
+      var b = BY_ASIN[a];
+      var c = choice(b.asin);
+      return '<li class="q-item" data-asin="' + esc(a) + '">' +
+        '<span class="q-pos" aria-label="Position ' + (i + 1) + '">' + (i + 1) + "</span>" +
+        '<div class="q-main">' +
+        '<button type="button" class="q-open" data-asin="' + esc(a) + '">' + coverImg(b) +
+        '<span class="meta"><span class="t-title">' + esc(b.title) + "</span>" +
+        '<span class="t-author">' + esc((b.authors || []).join(", ")) + "</span>" +
+        '<span class="t-line"><span>' + esc(fmtLen(b)) + '</span><span class="st-unread">Unread</span>' + ratingTag(b) + "</span></span></button>" +
+        '<div class="q-btns">' +
+        '<button type="button" class="q-btn move" data-move="top" data-asin="' + esc(a) + '" aria-label="Move to top: ' + esc(b.title) + '"' + (i === 0 ? " disabled" : "") + '>Top</button>' +
+        '<button type="button" class="q-btn move" data-move="up" data-asin="' + esc(a) + '" aria-label="Move up: ' + esc(b.title) + '"' + (i === 0 ? " disabled" : "") + '>Up</button>' +
+        '<button type="button" class="q-btn move" data-move="down" data-asin="' + esc(a) + '" aria-label="Move down: ' + esc(b.title) + '"' + (i === seq.length - 1 ? " disabled" : "") + '>Down</button>' +
+        '<button type="button" class="q-btn read" data-q="read" data-asin="' + esc(a) + '">Mark as Read</button>' +
+        '<button type="button" class="q-btn" data-q="ni" data-asin="' + esc(a) + '">Not Interested Now</button>' +
+        '<button type="button" class="q-btn" data-q="hide" data-asin="' + esc(a) + '">Hide</button>' +
+        "</div></div></li>";
+    }).join("");
+    $("queue-list").innerHTML = html;
+    $("queue-empty").hidden = seq.length > 0;
+    $("queue-empty").textContent = "Nothing in your queue right now.";
+    var byDate = seq.every(function (a, i) { return i === 0 || BY_ASIN[seq[i - 1]].order < BY_ASIN[a].order; });
+    $("queue-reset").hidden = byDate || queueOrder.length === 0;
+    var ni = notInterestedList();
+    $("ni-section").hidden = ni.length === 0;
+    $("ni-count").textContent = "(" + ni.length + ")";
+    $("ni-list").innerHTML = ni.map(function (b) {
+      return '<li class="ni-item" data-asin="' + esc(b.asin) + '">' +
+        '<button type="button" class="ni-open" data-asin="' + esc(b.asin) + '">' + coverImg(b) +
+        '<span class="meta"><span class="t-title">' + esc(b.title) + '</span><span class="t-author">' + esc((b.authors || []).join(", ")) + "</span>" +
+        '<span class="t-line"><span class="st-' + b._st + '">' + esc(statusLabel(b)) + "</span>" + (choice(b.asin).h ? '<span class="tag">Hidden</span>' : "") + (choice(b.asin).m ? '<span class="tag">Mark\'s</span>' : "") + "</span></span></button>" +
+        '<button type="button" class="q-btn" data-q="restore" data-asin="' + esc(b.asin) + '">Restore</button></li>';
+    }).join("");
+  }
+  function renderAllQueueAware() { renderCounts(); renderControls(); if (tab === "upnext") renderQueue(); else renderList(); }
   function renderList() {
     var v = views[tab];
     var res = computeList();
@@ -248,7 +352,7 @@
       else empty.textContent = "No titles to show.";
     } else empty.hidden = true;
   }
-  function renderAll() { renderCounts(); renderControls(); renderList(); }
+  function renderAll() { renderAllQueueAware(); }
 
   // ---------- details pop-up ----------
   var openAsin = null;
@@ -288,6 +392,8 @@
       '<div class="group"><h3>Organize</h3><div class="seg">' +
       '<button type="button" id="d-hide" aria-pressed="' + (!!c.h) + '">' + (c.h ? "Unhide this title" : "Hide this title") + "</button>" +
       '<button type="button" id="d-marks">' + (c.m ? "Move back to My Library" : "Move to Mark's Books") + "</button>" +
+      (c.rd && b.status !== "finished" ? '<button type="button" id="d-unread">Undo Mark as Read</button>' : "") +
+      (c.ni ? '<button type="button" id="d-restore">Restore to Up Next</button>' : "") +
       "</div></div>" +
       '<div class="desc"><h3>Description</h3>' + descNote + esc(desc).split(/\n{2,}/).map(function (p) { return "<p>" + p.replace(/\n/g, "<br>") + "</p>"; }).join("") + "</div>" +
       (b.url ? '<a class="audible-link" href="' + esc(b.url) + '" target="_blank" rel="noopener noreferrer">View on Audible ↗</a>' : "");
@@ -318,14 +424,14 @@
 
   // ---------- settings / backup ----------
   function backupText() {
-    return JSON.stringify({ app: "audible-library", version: 1, exportedAt: new Date().toISOString(), choices: choices });
+    return JSON.stringify({ app: "audible-library", version: 2, exportedAt: new Date().toISOString(), choices: choices, queueOrder: queueOrder });
   }
   function openSettings() {
     $("storage-note").textContent = storageOK
       ? "Your choices are saved on this device and stay after you close or reload the app."
       : "This browser isn't allowing saved storage, so choices may be lost when the app closes. Export a backup to keep them.";
     var n = Object.keys(choices).length;
-    $("data-note").textContent = "Library snapshot from " + (META.snapshot || "December 2026") + ": " + LIB.length + " titles. " + n + " title" + (n === 1 ? " has" : "s have") + " a rating, hidden mark, or Mark's Books placement on this device. Updating the library list later keeps these choices, because each one is tied to the book's Audible ID.";
+    $("data-note").textContent = "Library snapshot from " + (META.snapshot || "December 2026") + ": " + LIB.length + " titles. " + n + " title" + (n === 1 ? " has" : "s have") + " a rating, hidden mark, Mark's Books placement, Read mark, or Not interested mark on this device. Updating the library list later keeps these choices, because each one is tied to the book's Audible ID.";
     $("io-msg").textContent = "";
     $("settings-overlay").hidden = false;
     document.body.style.overflow = "hidden";
@@ -342,11 +448,12 @@
     if (!data || typeof data !== "object") throw new Error("That doesn't look like a backup.");
     var src = data.choices && typeof data.choices === "object" ? data.choices : (data.app ? {} : data);
     if (data.app && data.app !== "audible-library") throw new Error("That backup is from a different app.");
-    return cleanChoices(src);
+    return { choices: cleanChoices(src), queueOrder: cleanOrder(data.queueOrder) };
   }
   function doImport(text) {
     try {
-      var incoming = parseBackup(text);
+      var parsedBackup = parseBackup(text);
+      var incoming = parsedBackup.choices;
       var n = Object.keys(incoming).length;
       var cur = Object.keys(choices).length;
       if (cur > 0 && !window.confirm("Replace the " + cur + " saved choice" + (cur === 1 ? "" : "s") + " on this device with the " + n + " in this backup?")) {
@@ -354,7 +461,9 @@
         return;
       }
       choices = incoming;
+      queueOrder = parsedBackup.queueOrder;
       saveChoices();
+      refreshStatuses();
       renderAll();
       $("io-msg").textContent = "Imported " + n + " choice" + (n === 1 ? "" : "s") + ".";
     } catch (e) {
@@ -395,6 +504,30 @@
 
   // ---------- events ----------
   function bind() {
+    $("queue-list").addEventListener("click", function (e) {
+      var t = e.target.closest ? e.target.closest("button") : null;
+      if (!t) return;
+      var a = t.getAttribute("data-asin");
+      if (t.classList.contains("q-open")) { openDetail(a); return; }
+      if (t.hasAttribute("data-move")) { moveInQueue(a, t.getAttribute("data-move")); return; }
+      var act = t.getAttribute("data-q");
+      if (act === "read") { setChoice(a, "rd", true); renderAll(); toast("Marked as Read."); }
+      else if (act === "ni") { setChoice(a, "ni", true); renderAll(); toast("Moved to Not interested now."); }
+      else if (act === "hide") { setChoice(a, "h", true); renderAll(); toast("Hidden. Unhide it from its details in My Library (Show hidden titles)."); }
+    });
+    $("ni-list").addEventListener("click", function (e) {
+      var t = e.target.closest ? e.target.closest("button") : null;
+      if (!t) return;
+      var a = t.getAttribute("data-asin");
+      if (t.getAttribute("data-q") === "restore") { setChoice(a, "ni", false); renderAll(); toast("Restored."); }
+      else if (t.classList.contains("ni-open")) openDetail(a);
+    });
+    $("queue-reset").addEventListener("click", function () {
+      queueOrder = [];
+      saveChoices();
+      renderAll();
+      toast("Queue reset to newest-added order.");
+    });
     $("list").addEventListener("click", function (e) {
       var btn = e.target.closest ? e.target.closest(".item") : null;
       if (btn) openDetail(btn.getAttribute("data-asin"));
@@ -447,6 +580,14 @@
         setChoice(openAsin, "h", h);
         refreshDetail(); renderCounts(); renderList();
         toast(h ? "Hidden. Turn on “Show hidden titles” to see it again." : "Unhidden.");
+      } else if (t.id === "d-unread") {
+        setChoice(openAsin, "rd", false);
+        refreshDetail(); renderAll();
+        toast("Mark as Read undone.");
+      } else if (t.id === "d-restore") {
+        setChoice(openAsin, "ni", false);
+        refreshDetail(); renderAll();
+        toast("Restored to Up Next.");
       } else if (t.id === "d-marks") {
         var m = !choice(openAsin).m;
         setChoice(openAsin, "m", m);
@@ -511,6 +652,7 @@
   }
 
   loadChoices();
+  refreshStatuses();
   fillGenres();
   bind();
   renderAll();

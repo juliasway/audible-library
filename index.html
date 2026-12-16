@@ -24,6 +24,7 @@
   <div class="counts" id="counts" aria-live="polite"></div>
   <div class="tabs" role="tablist" aria-label="Library tabs">
     <button type="button" role="tab" id="tab-mine" data-tab="mine" aria-selected="true">My Library <span class="tab-count" id="tab-mine-count"></span></button>
+    <button type="button" role="tab" id="tab-upnext" data-tab="upnext" aria-selected="false">Up Next <span class="tab-count" id="tab-upnext-count"></span></button>
     <button type="button" role="tab" id="tab-marks" data-tab="marks" aria-selected="false">Mark's Books <span class="tab-count" id="tab-marks-count"></span></button>
   </div>
 </header>
@@ -84,6 +85,20 @@
     </div>
   </section>
 
+  <section id="upnext" hidden aria-label="Up Next queue">
+    <div class="queue-head">
+      <p class="note" id="queue-note">Unread titles, newest added first. Use the arrows to put them in the order you want to listen. Tap a title to see its description.</p>
+      <button type="button" class="link-btn" id="queue-reset" hidden>Reset to newest-added order</button>
+    </div>
+    <ol class="list queue" id="queue-list" aria-label="Up Next queue"></ol>
+    <p class="empty" id="queue-empty" hidden></p>
+    <section class="ni" id="ni-section" hidden aria-labelledby="ni-heading">
+      <h2 id="ni-heading">Not interested now <span class="tab-count" id="ni-count"></span></h2>
+      <p class="note">These are off the queue. Tap Restore to put one back.</p>
+      <ul class="list" id="ni-list"></ul>
+    </section>
+  </section>
+
   <ol class="list" id="list" aria-label="Titles"></ol>
   <p class="empty" id="empty" hidden></p>
 </main>
@@ -105,7 +120,7 @@
     </div>
     <div class="sheet-body">
       <p class="note" id="storage-note"></p>
-      <p class="note">Your ratings, hidden titles, and Mark's Books are saved on this device only. To move them to another device (for example from your iPhone to your Mac), export them here and import the text on the other device.</p>
+      <p class="note">Your ratings, hidden titles, Mark's Books, Read marks, Up Next order, and Not interested now list are saved on this device only. To move them to another device (for example from your iPhone to your Mac), export them here and import the text on the other device.</p>
       <h3>Export my choices</h3>
       <div class="btn-row">
         <button type="button" class="btn primary" id="export-copy">Copy backup text</button>
